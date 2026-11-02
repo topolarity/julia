@@ -1080,6 +1080,7 @@ int jl_foreach_reachable_mtable(int (*visit)(jl_methtable_t *mt, void *env) JL_C
 void jl_init_main_module(void) JL_CANSAFEPOINT;
 JL_DLLEXPORT int jl_is_submodule(jl_module_t *child, jl_module_t *parent) JL_NOTSAFEPOINT;
 jl_array_t *jl_get_loaded_modules(void) JL_CANSAFEPOINT;
+int jl_precompile_suppressed(void) JL_NOTSAFEPOINT;
 JL_DLLEXPORT int jl_datatype_isinlinealloc(jl_datatype_t *ty, int pointerfree) JL_CANSAFEPOINT;
 int jl_type_equality_is_identity(jl_value_t *t1, jl_value_t *t2) JL_NOTSAFEPOINT;
 
@@ -2782,6 +2783,18 @@ typedef jl_value_t *(*jl_codeinstance_lookup_t)(jl_method_instance_t *mi JL_PROP
 jl_value_t *jl_collect_and_infer_code(int trim, int external_linkage, size_t world,
                                       jl_array_t *mod_array, jl_array_t *worklist, int all,
                                       jl_array_t *module_init_order, jl_array_t *ext_foreign_cis) JL_CANSAFEPOINT;
+// how `jl_create_system_image` serializes an image
+typedef struct {
+    int8_t trim;            // as `--trim`
+    int8_t strip_ir;        // as `--strip-ir`
+    int8_t strip_metadata;  // as `--strip-metadata`
+    int8_t emit_split;      // the native code is written to a separate file
+    int8_t no_native;       // a split package image has no native code, so none is written
+    int8_t compress;        // compress the serialized data
+    const char *cpu_target; // the targets of the native code, for a split package image
+} jl_image_options_t;
+ios_t *jl_prepare_system_image(jl_array_t *worklist, const jl_image_options_t *opts, jl_array_t **mod_array JL_REQUIRE_ROOTED_SLOT, jl_array_t **udeps JL_REQUIRE_ROOTED_SLOT, int64_t *srctextpos, int64_t *checksumpos) JL_CANSAFEPOINT;
+uint32_t jl_create_system_image(void *native_data, jl_value_t *code, jl_array_t *worklist, const jl_image_options_t *opts, ios_t *f, int64_t checksumpos, jl_array_t *mod_array, jl_array_t *module_init_order, jl_array_t *ext_foreign_cis) JL_CANSAFEPOINT;
 JL_DLLIMPORT void *jl_create_native(jl_array_t *codeinfos, int external_linkage) JL_CANSAFEPOINT;
 JL_DLLIMPORT void *jl_emit_native(jl_array_t *codeinfos, LLVMOrcThreadSafeModuleRef llvmmod, const jl_cgparams_t *cgparams, int _external_linkage) JL_CANSAFEPOINT;
 JL_DLLIMPORT void jl_dump_native(void *native_code,
