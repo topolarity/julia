@@ -3847,8 +3847,6 @@ JL_DLLEXPORT uint32_t jl_create_system_image(void **_native_data, jl_array_t *wo
         int trim = 0, all = 0;
         jl_array_t *newmodules = NULL, *allmodules = NULL;
         if (worklist) {
-            if (suppress_precompile)
-                newly_inferred = NULL;
             newmodules = suppress_precompile ? (jl_array_t*)jl_an_empty_vec_any : worklist;
         }
         else {
