@@ -138,9 +138,11 @@ std::optional<Reservation> map_reserve(uintptr_t hint, size_t size)
     Reservation res;
     res.mapping.reset(hdl);
     // The view needs to have the maximum access so debuggers can write
-    // breakpoints.
-    (void)hint;
-    void *p = MapViewOfFile(hdl, FILE_MAP_ALL_ACCESS | FILE_MAP_EXECUTE, 0, 0, size);
+    // breakpoints.  A nonzero hint is taken as the exact address: the call
+    // fails if it is not free.
+    assert(hint % jl_getallocationgranularity() == 0);
+    void *p = MapViewOfFileEx(hdl, FILE_MAP_ALL_ACCESS | FILE_MAP_EXECUTE, 0, 0, size,
+                              (void *)hint);
     if (!p)
         return {};
     res.addr = (uintptr_t)p;
@@ -182,13 +184,38 @@ uintptr_t map_rw(uintptr_t addr, size_t size)
     return addr;
 }
 
+#ifdef _OS_WINDOWS_
+/*
+ * Reserve the first free region of the given size that starts in [from, to],
+ * walking the address space with VirtualQuery.
+ */
+static std::optional<Reservation> map_reserve_scan(uintptr_t from, uintptr_t to, size_t size)
+{
+    uintptr_t gran = jl_getallocationgranularity();
+    uintptr_t addr = LLT_ALIGN(from, gran);
+    while (addr >= from && addr <= to) {
+        MEMORY_BASIC_INFORMATION info;
+        if (!VirtualQuery((void *)addr, &info, sizeof(info)))
+            break;
+        uintptr_t end = (uintptr_t)info.BaseAddress + info.RegionSize;
+        if (info.State == MEM_FREE && end - addr >= size) {
+            if (auto res = map_reserve(addr, size))
+                return res;
+            // Taken since the query; try the next slot.
+            addr += gran;
+        }
+        else {
+            addr = LLT_ALIGN(end, gran);
+        }
+    }
+    return {};
+}
+#endif
+
 /*
  * Search and reserve a free region in the address space of the given size, such
  * that every byte in the region is within 2^(range-1) of every byte in the
  * target region.
- *
- * On Windows, we can't provide a hint (we either get the exact address or
- * fail), so we'll just take whatever the OS gives us.
  */
 Reservation map_reserve_around(size_t size, int range_bits, uintptr_t target,
                                size_t target_size)
@@ -196,9 +223,6 @@ Reservation map_reserve_around(size_t size, int range_bits, uintptr_t target,
     assert(target % jl_page_size == 0);
     assert(target_size % jl_page_size == 0);
 
-#ifdef _OS_WINDOWS_
-    // Just use whatever address the OS gives us.
-#else
     // The range covers the whole address space, so any address will do.
     if (range_bits >= (int)(8 * sizeof(uintptr_t)))
         return map_reserve(size);
@@ -210,6 +234,15 @@ Reservation map_reserve_around(size_t size, int range_bits, uintptr_t target,
     if (lo >= target || hi < target + target_size)
         return map_reserve(size);
 
+#ifdef _OS_WINDOWS_
+    // MapViewOfFileEx maps at the given address or fails, so look for free
+    // space instead of guessing: first from the target upwards (holes between
+    // blocks, then the space after them), then below the target.
+    if (auto res = map_reserve_scan(target, hi, size))
+        return std::move(*res);
+    if (auto res = map_reserve_scan(lo, target, size))
+        return std::move(*res);
+#else
     auto inrange = [=](uintptr_t addr) { return addr >= lo && addr <= hi; };
     uint64_t seed = target ^ 0xdeadbeefdeadbeef;
     uintptr_t hint = target + target_size;
