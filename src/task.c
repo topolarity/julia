@@ -363,6 +363,11 @@ JL_DLLEXPORT void jl_active_task_stack(jl_task_t *task,
         *total_start = *active_start = (char*)ptls2->stackbase - ptls2->stacksize;
         *total_end = *active_end = (char*)ptls2->stackbase;
     }
+    else if (task->ctx.stkbuf && task->ctx.bufsz == 0) {
+        // a root task whose lower bound is unknown (see jl_init_root_task)
+        *total_start = 0;
+        *total_end = *active_start = *active_end = (char*)task->ctx.stkbuf;
+    }
     else if (task->ctx.stkbuf) {
         *total_start = *active_start = (char*)task->ctx.stkbuf;
 #ifndef _OS_WINDOWS_
@@ -1502,8 +1507,13 @@ jl_task_t *jl_init_root_task(jl_ptls_t ptls, void *stack_lo, void *stack_hi)
     memset(ct, 0, sizeof(jl_task_t));
     void *stack = stack_lo;
     size_t ssize = (char*)stack_hi - (char*)stack_lo;
+    if (stack_lo == NULL) {
+        // lower bound unknown: an empty buffer at the top (see jl_active_task_stack)
+        stack = stack_hi;
+        ssize = 0;
+    }
 #ifndef _OS_WINDOWS_
-    if (ptls->tid == 0) {
+    else if (ptls->tid == 0) {
         stack = (void*)((char*)stack - ROOT_TASK_STACK_ADJUSTMENT); // offset our guess of the address of the bottom of stack to cover the guard pages too
         ssize += ROOT_TASK_STACK_ADJUSTMENT; // sizeof stack is known exactly, but not where we are in that stack
     }
@@ -1590,7 +1600,10 @@ jl_task_t *jl_init_root_task(jl_ptls_t ptls, void *stack_lo, void *stack_hi)
         // when this is set, we will attempt to corrupt the process stack to switch tasks,
         // although this is unreliable, and thus not recommended
         ptls->stackbase = (void*)((uintptr_t)jl_get_frame_addr() & ~(uintptr_t)15);
-        ptls->stacksize =  (char*)ptls->stackbase - (char*)stack_lo;
+        if (stack_lo == NULL) // lower bound unknown
+            ptls->stacksize = JL_STACK_SIZE;
+        else
+            ptls->stacksize = (char*)ptls->stackbase - (char*)stack_lo;
     }
     else {
         size_t bufsz = JL_STACK_SIZE;
