@@ -518,7 +518,7 @@ JL_DLLEXPORT int jl_dlsym(void *handle, const char *symbol, void ** value, int t
         handle = (void *)((uintptr_t)handle | 1);
     *value = dlsym(handle, symbol);
     if (*value == NULL && handle == jl_RTLD_DEFAULT_handle)
-        *value = jl_macho_dlsym_default(symbol);
+        *value = jl_macho_dlsym(handle, symbol);
 #else
     *value = dlsym(handle, symbol);
 #endif
